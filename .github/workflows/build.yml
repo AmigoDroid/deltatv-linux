@@ -1,0 +1,27 @@
+name: Compilar Delta TV para Linux
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run deb
+      - name: Conferir o pacote (instala e abre)
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y ./out/deltatv_*.deb xvfb
+          timeout 20 xvfb-run -a deltatv > saida.txt 2>&1 || [ $? -eq 124 ] || { cat saida.txt; exit 1; }
+      - name: Publicar em Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          gh release create "v$V-build${{ github.run_number }}" out/deltatv_*.deb --title "Delta TV $V (compilação ${{ github.run_number }})" --notes "Instalador para Ubuntu/Debian." --target ${{ github.sha }}

@@ -1,4 +1,5 @@
 // Delta TV para computador: porta fiel do app Android (MainActivity, HomeView, ConnectScreen, SettingsScreen, PlayerActivity, Warm).
+import { theme } from './theme.js';
 const { call, on } = window.delta;
 const $app = document.getElementById('app');
 const $layer = document.getElementById('layer');
@@ -39,6 +40,7 @@ const PATH = {
   full: 'M7,14H5v5h5v-2H7v-3zM5,10h2V7h3V5H5v5zM17,17h-3v2h5v-5h-2v3zM14,5v2h3v3h2V5h-5z', exitfull: 'M5,16h3v3h2v-5H5v2zM8,8H5v2h5V5H8v3zM14,19h2v-3h3v-2h-5v5zM16,8V5h-2v5h5V8h-3z',
   vol: 'M3,9v6h4l5,5V4L7,9H3zM16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v8.05c1.48,-0.73 2.5,-2.25 2.5,-4.02zM14,3.23v2.06c2.89,0.86 5,3.54 5,6.71s-2.11,5.85 -5,6.71v2.06c4.01,-0.91 7,-4.49 7,-8.77s-2.99,-7.86 -7,-8.77z',
   mute: 'M16.5,12c0,-1.77 -1.02,-3.29 -2.5,-4.03v2.21l2.45,2.45c0.03,-0.2 0.05,-0.41 0.05,-0.63zM19,12c0,0.94 -0.2,1.82 -0.54,2.64l1.51,1.51C20.63,14.91 21,13.5 21,12c0,-4.28 -2.99,-7.86 -7,-8.77v2.06c2.89,0.86 5,3.54 5,6.71zM4.27,3L3,4.27 7.73,9H3v6h4l5,5v-6.73l4.25,4.25c-0.67,0.52 -1.42,0.93 -2.25,1.18v2.06c1.38,-0.31 2.63,-0.95 3.69,-1.81L19.73,21 21,19.73l-9,-9L4.27,3zM12,4L9.91,6.09 12,8.18V4z',
+  tracks: 'M20,4H4C2.9,4 2,4.9 2,6v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6C22,4.9 21.1,4 20,4zM4,12h4v2H4V12zM14,18H4v-2h10V18zM20,18h-4v-2h4V18zM20,14H10v-2h10V14z',
   back: 'M20,11H7.83l5.59,-5.59L12,4l-8,8 8,8 1.41,-1.41L7.83,13H20v-2z',
   lock: 'M18,8h-1V6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2H6c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V10c0,-1.1 -0.9,-2 -2,-2zM12,17c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2zM15.1,8H8.9V6c0,-1.71 1.39,-3.1 3.1,-3.1 1.71,0 3.1,1.39 3.1,3.1v2z',
 };
@@ -59,7 +61,7 @@ function toast(text, long = false) {
 }
 function modal(build, onClose) {
   const prev = document.activeElement;
-  const close = () => { if (!shell.isConnected) return; shell.remove(); document.removeEventListener('keydown', esc, true); onClose?.(); if (prev?.isConnected) prev.focus({ preventScroll: true }); };
+  const close = () => { if (!shell.isConnected) return; shell.remove(); document.removeEventListener('keydown', esc, true); onClose?.(); setTimeout(applyTheme, 0); if (prev?.isConnected) prev.focus({ preventScroll: true }); };
   const esc = (e) => { if (e.key === 'Escape' || (e.key === 'Backspace' && !/INPUT|TEXTAREA/.test(e.target.tagName))) { e.preventDefault(); e.stopPropagation(); close(); } };
   const shell = h('div', { class: 'modal' }, h('div', { class: 'box', role: 'dialog' }, build(close)));
   shell.addEventListener('mousedown', (e) => { if (e.target === shell) close(); });
@@ -86,11 +88,15 @@ function spinTick() {
   if (!spinners.size) { clearInterval(spinTimer); spinTimer = null; }
 }
 function loader(word = true) {
+  if (theme.rebranded) return h('div', { class: 'loader', role: 'progressbar', 'aria-label': 'Carregando' }, theme.hasLogo && theme.logo(), word && !theme.wide && h('div', { class: 'tn' }, theme.name), h('div', { class: 'bar' }, h('i')));
   const f = h('img', { class: 'f', src: FRAMES[0], alt: '' }); spinners.add(f);
   if (!spinTimer) spinTimer = setInterval(spinTick, 50);
   return h('div', { class: 'loader', role: 'progressbar', 'aria-label': 'Carregando' }, f, word && h('img', { class: 'w', src: 'img/loader_wordmark.png', alt: 'DELTA' }));
 }
 void framesCache;
+
+/** Marca do app: a do Delta ou, com tema, a logo/nome da revenda. */
+const brand = (cls, tag = 'div') => (theme.rebranded ? h(tag, { class: `${cls} tb` }, theme.hasLogo && theme.logo(), !theme.wide && h('span', { class: 'tn' }, theme.name)) : h(tag, { class: cls }, 'DELTA', h('b', {}, ' TV')));
 
 /* ======================= estado e eventos do processo principal ======================= */
 let S = null; let online = false;
@@ -102,7 +108,21 @@ on('pair-now', () => { if (!S?.hasSession) route(); else if (screenName === 'blo
 // o painel bloqueou ou venceu o acesso: para o vídeo e mostra o motivo, como no Android
 on('access-lost', () => { current?.stop(); warmDrop(); if (screenName !== 'connect') connect(); });
 on('lists-changed', () => { if (!connectScreen) route(); });
-on('reset', () => { localStorage.clear(); homePlan = null; route(); });
+/** Tema novo já baixado: troca assim que não houver vídeo nem aviso na tela, e refaz a tela atual. */
+function applyTheme() {
+  if (current || connectScreen || document.querySelector('.modal') || !theme.apply()) return;
+  shellEl?.remove(); shellEl = null;
+  if (screenName === 'blocked') return blockedRetry?.();
+  if (screenName !== 'main') return;
+  request++;
+  if (currentNav === 'settings') settings.draw(false); else ({ home: showHome, live: () => showCatalog('live'), vod: () => showCatalog('vod'), series: () => showCatalog('series'), search: () => showSearch(), favs: showFavorites })[currentNav]?.();
+}
+const checkTheme = (v) => theme.check(v).then((fresh) => { if (fresh) applyTheme(); });
+on('theme-check', () => checkTheme(null));
+on('config-changed', ({ themeVersion }) => checkTheme(themeVersion));
+on('renew', (offer) => new RenewWizard(offer));
+on('update', (u) => new UpdateWizard(u));
+on('reset', () => { theme.reset(); localStorage.clear(); homePlan = null; route(); });
 on('clear-cache', () => { homePlan = null; });
 on('sync-lists', () => { if (connectScreen) connectScreen.pollNow(); else call('sync-lists', false).then((r) => { if (r.added || r.activeRemoved) route(); }).catch(() => {}); });
 on('home', (plan) => { homePlan = plan; scheduleHome(); });
@@ -145,9 +165,101 @@ document.addEventListener('keydown', (e) => {
   if (best) { e.preventDefault(); best.focus({ preventScroll: true }); best.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
 });
 
+/* ======================= renovação do pacote e atualização do app ======================= */
+/** Janela em passos, igual às telas do Android. */
+class Wizard {
+  constructor(kicker) {
+    this.prev = document.activeElement; this.step = '';
+    this.k = h('div', { class: 'k' }, kicker); this.t = h('h1'); this.p = h('div', { class: 'p' }); this.c = h('div', { class: 'c' }); this.f = h('div', { class: 'f' });
+    this.el = h('div', { class: 'modal deep' }, h('div', { class: 'wizard', role: 'dialog' }, h('div', { class: 'tab' }), this.k, this.t, this.p, this.c, this.f));
+    this.keys = (e) => { if (e.key === 'Escape' || (e.key === 'Backspace' && !/INPUT|TEXTAREA/.test(e.target.tagName))) { e.preventDefault(); e.stopPropagation(); this.back(); } };
+    document.addEventListener('keydown', this.keys, true); $layer.append(this.el);
+  }
+  set(step, title, text, content, foot = '') {
+    this.step = step; this.t.textContent = title; this.p.textContent = text; this.p.style.display = text ? '' : 'none'; mount(this.c, content); this.f.textContent = foot;
+    this.c.querySelector('button')?.focus();
+  }
+  buttons(...list) { return h('div', { class: 'row' }, list.map(([text, run], i) => btn(text, null, i === 0, run))); }
+  close() { if (this.closed) return; this.closed = true; document.removeEventListener('keydown', this.keys, true); this.el.remove(); if (this.prev?.isConnected) this.prev.focus({ preventScroll: true }); this.onClose(); setTimeout(applyTheme, 0); }
+}
+/**
+ * Renovação pelo app: pergunta -> planos -> QR do Pix (ou link) conferindo a cada 4 s -> renovado.
+ * "Cobrar na TV" (cobrança enviada pela revenda) abre direto no QR. Nunca aparece por cima de um vídeo.
+ */
+class RenewWizard extends Wizard {
+  constructor(offer) { super('RENOVAÇÃO DO PACOTE'); this.o = offer; this.sent = offer.charge || null; this.renewed = false; if (this.sent) this.pay(this.sent); else this.ask(); }
+  onClose() { this.halt(); call('renew-closed', this.renewed).catch(() => {}); }
+  back() { if (this.step === 'plans' || (this.step === 'error' && !this.sent)) this.ask(); else if (this.step !== 'wait') this.close(); }
+  halt() { clearInterval(this.poll); clearInterval(this.dots); }
+  ask() {
+    this.halt(); this.k.textContent = 'RENOVAÇÃO DO PACOTE'; const first = this.o.options?.[0];
+    const now = first?.current ? ` Seu plano atual: ${first.amount} por mês.` : '';
+    this.set('ask', this.o.title || 'Deseja renovar seu pacote hoje?', `${this.o.message || ''}${now}\nVocê paga com Pix aqui na tela e a renovação é feita na hora.`,
+      this.buttons(['Sim, renovar agora', () => this.plans()], ['Agora não', () => this.close()]), 'Enter confirma  ·  Esc fecha');
+  }
+  plans() {
+    this.halt(); this.k.textContent = 'RENOVAÇÃO DO PACOTE';
+    this.set('plans', 'Escolha o plano', 'O primeiro é o valor do seu cadastro.', (this.o.options || []).slice(0, 6).map((x, i) => h('button', { class: `plan${x.current ? ' now' : ''}`, onClick: () => this.create(x.index ?? i) }, h('span', {}, x.label), h('b', {}, x.amount))), 'Enter paga  ·  Esc volta');
+  }
+  async create(option) {
+    this.set('wait', 'Gerando o pagamento', 'Só um instante…', h('div', { class: 'pbar go' }, h('i')));
+    try { const c = await call('renew-create', option); if (!this.closed && this.step === 'wait') this.pay(c); }
+    catch (e) { if (!this.closed) this.fail(e.message || 'Não foi possível gerar o pagamento agora. Tente de novo em instantes.'); }
+  }
+  pay(c) {
+    this.halt(); this.id = String(c.id || ''); let polls = 0; let n = 0; const pix = c.pixCode || ''; const link = c.payUrl || '';
+    this.k.textContent = this.sent ? 'COBRANÇA DA SUA REVENDA' : 'PAGAMENTO DA RENOVAÇÃO';
+    const qr = h('img', { alt: 'QR Code do pagamento' }); if (pix || link) call('qr', pix || link).then((src) => { qr.src = src; }).catch(() => {});
+    const wait = h('div', { class: 'w' }, 'Aguardando o pagamento'); const acts = [];
+    if (pix) acts.push(['Copiar código Pix', () => { call('copy', pix); toast('Código Pix copiado. Cole no app do seu banco.'); }]);
+    if (/^https:\/\//.test(link)) acts.push(['Abrir link de pagamento', () => call('open-external', link)]);
+    acts.push(['Fechar', () => this.close()]);
+    this.set('pay', this.sent ? 'Renove seu pacote com Pix' : c.provider === 'infinitepay' ? 'Pague para renovar' : 'Pague com Pix para renovar', '',
+      [h('div', { class: 'pay' }, h('div', { class: 'q' }, qr), h('div', {}, h('div', { class: 'v' }, c.amount || ''), c.period && h('div', { class: 'p' }, `Renovação de ${c.period}`), h('div', { class: 'p' }, c.hint || 'Abra o app do seu banco, escolha Pix › Ler QR code e aponte para a tela.'), wait)), this.buttons(...acts)],
+      'Se pagar depois de fechar, a renovação acontece do mesmo jeito.');
+    this.dots = setInterval(() => { n = (n + 1) % 4; wait.textContent = `Aguardando o pagamento${'.'.repeat(n)}`; }, 600);
+    this.poll = setInterval(async () => {
+      if (this.checking) return;
+      if (++polls > 600) return this.fail('O tempo para pagar este Pix acabou. Escolha o plano de novo para gerar outro.'); // ~40 min: o Pix já venceu
+      this.checking = true; const id = this.id; const r = await call('renew-check', id).catch(() => null); this.checking = false;
+      if (this.closed || this.step !== 'pay' || id !== this.id || !r) return;
+      if (r.status === 'paid') this.done(r);
+      else if (r.status === 'expired' || r.status === 'failed') this.fail(this.sent ? 'Esta cobrança foi encerrada (venceu ou a revenda cancelou). Se precisar, peça uma nova à sua revenda.' : 'O tempo para pagar este Pix acabou. Escolha o plano de novo para gerar outro.');
+    }, 4000);
+  }
+  done(r) { this.halt(); this.renewed = true; this.k.textContent = 'RENOVAÇÃO DO PACOTE'; this.set('done', 'Pagamento recebido!', r.message || 'Obrigado! Sua renovação foi registrada.', this.buttons(['Continuar assistindo', () => this.close()])); }
+  fail(text) { this.halt(); this.set('error', 'Não deu certo', text, this.sent ? this.buttons(['Fechar', () => this.close()]) : this.buttons(['Escolher o plano de novo', () => this.plans()], ['Fechar', () => this.close()])); }
+}
+/** Atualização pela Loja: pergunta -> baixa com progresso -> confere -> instala (o sistema pede a senha) -> reabre sozinho. */
+class UpdateWizard extends Wizard {
+  constructor({ latest, current: mine }) { super('ATUALIZAÇÃO DO APP'); this.l = latest; this.mine = mine; this.ask(); }
+  onClose() { this.off?.(); call('update-cancel').catch(() => {}); call('notice-closed').catch(() => {}); }
+  back() { if (this.step === 'ask') this.later(); else if (this.step === 'download') this.cancel(); else if (this.step !== 'install') this.close(); }
+  mb(b) { return `${(b / 1048576).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`; }
+  ask() {
+    const news = String(this.l.changelog || '').trim().slice(0, 600);
+    this.set('ask', `Nova versão disponível: ${this.l.version}`, `Sua versão: ${this.mine}${this.l.fileSize ? ` · ${this.mb(this.l.fileSize)}` : ''}${news ? `\n\nO que mudou:\n${news}` : ''}\n\nDeseja atualizar agora? Suas listas, favoritos e o que você estava assistindo continuam.`,
+      this.buttons(['Sim, atualizar', () => this.go()], ['Agora não', () => this.later()]), 'Enter confirma  ·  Esc = agora não');
+  }
+  later() { this.set('later', 'Tudo bem, fica para depois', 'Sem a atualização, o app pode deixar de funcionar corretamente depois de um tempo. Você pode atualizar quando quiser em Ajustes › Sobre › Procurar atualização.', this.buttons(['Atualizar agora', () => this.go()], ['Continuar sem atualizar', () => this.close()])); }
+  cancel() { call('update-cancel').catch(() => {}); this.ask(); }
+  async go() {
+    const bar = h('i'); const box = h('div', { class: 'pbar go' }, bar); const text = h('div', { class: 'p' }, 'Conectando...');
+    this.set('download', `Baixando a versão ${this.l.version}`, 'Não feche o app.', [box, text, this.buttons(['Cancelar', () => this.cancel()])]);
+    this.off?.(); this.off = on('update-progress', ({ done, total }) => { if (total) { box.classList.remove('go'); bar.style.width = `${(done * 100) / total}%`; text.textContent = `${Math.floor((done * 100) / total)}%  ·  ${this.mb(done)} de ${this.mb(total)}`; } else text.textContent = `${this.mb(done)} baixados`; });
+    try {
+      await call('update-download'); if (this.closed || this.step !== 'download') return;
+      this.set('install', `Instalando a versão ${this.l.version}`, 'O sistema vai pedir a senha do computador. Digite a mesma senha que você usa para entrar nele. No fim, o app fecha e abre de novo sozinho.', h('div', { class: 'pbar go' }, h('i')));
+      await call('update-install'); if (this.closed) return;
+      this.set('install', 'Tudo pronto', 'Abrindo a versão nova...', h('div', { class: 'pbar go' }, h('i')));
+    } catch (e) { if (!this.closed && e.status !== 0 && this.step !== 'ask' && this.step !== 'later') this.set('error', 'Não deu certo', e.message || 'Tente de novo em instantes.', this.buttons(['Tentar de novo', () => this.go()], ['Fechar', () => this.close()])); }
+  }
+}
+
 /* ======================= início do app ======================= */
 let screenName = ''; let connectScreen = null; let lastFailed = false;
 async function boot() {
+  await theme.init();
   mount($app, h('div', { class: 'center' }, loader()));
   const crash = await call('crash').catch(() => '');
   if (crash) return crashScreen(crash);
@@ -155,9 +267,9 @@ async function boot() {
 }
 function crashScreen(text) {
   mount($app, h('div', { class: 'msg' },
-    h('h1', { style: { fontSize: '20px' } }, 'O Delta TV fechou inesperadamente na última vez.'),
+    h('h1', { style: { fontSize: '20px' } }, `O ${theme.name} fechou inesperadamente na última vez.`),
     h('p', { style: { fontSize: '14px' } }, 'Clique em Copiar e envie o texto abaixo ao suporte.'),
-    h('pre', { style: { maxWidth: '760px', maxHeight: '40vh', overflow: 'auto', textAlign: 'left', fontSize: '11px', color: '#C3C7D8', background: '#0d0f1c', padding: '12px', borderRadius: '8px', userSelect: 'text', whiteSpace: 'pre-wrap' } }, text),
+    h('pre', { style: { maxWidth: '760px', maxHeight: '40vh', overflow: 'auto', textAlign: 'left', fontSize: '11px', color: 'var(--dim)', background: 'var(--panel)', padding: '12px', borderRadius: '8px', userSelect: 'text', whiteSpace: 'pre-wrap' } }, text),
     h('div', { class: 'row' }, btn('Copiar', null, false, () => { call('copy', text); toast('Copiado'); }), btn('Continuar', null, true, () => { call('crash-clear'); route(); }))));
   $app.querySelector('.btn.primary')?.focus();
 }
@@ -174,9 +286,11 @@ async function connect() {
   screenName = 'loading'; back = null; homePlan = null; homeUi.reset();
   mount($app, h('div', { class: 'center' }, loader()));
   try {
-    await call('connect'); lastFailed = false;
+    const c = await call('connect'); lastFailed = false;
+    // tema novo da revenda: o app já abre com ele (com internet lenta, abre com o atual e troca quando o novo chegar)
+    const fresh = theme.check(c?.themeVersion); await Promise.race([fresh, new Promise((ok) => setTimeout(ok, 6000))]); theme.apply(); fresh.then(applyTheme);
     call('start-link').catch(() => {});
-    showHome();
+    showHome(); call('screen-ready').catch(() => {});
   } catch (e) {
     lastFailed = true; await refreshState().catch(() => {});
     if (!S.hasSession) showMessage(e.message || 'Sessão encerrada.', 'Gerar novo QR Code', activate, true);
@@ -203,7 +317,7 @@ function blockedScreen(text) {
   };
   blockedRetry = retry;
   mount($app, h('div', { class: 'blocked' },
-    h('div', { class: 'bbrand' }, 'DELTA', h('b', {}, ' TV')),
+    brand('bbrand'),
     h('div', { class: 'lock', 'aria-hidden': 'true' }, svg('lock')),
     h('h1', {}, 'Acesso bloqueado'), msg,
     h('div', { class: 'row', style: { justifyContent: 'center' } },
@@ -211,6 +325,7 @@ function blockedScreen(text) {
       S.lists.length > 1 && btn('Escolher outra lista', null, false, chooseList)),
     status,
     h('div', { class: 'bmac' }, h('span', {}, 'MAC VIRTUAL'), h('b', { class: 'mono' }, S.mac))));
+  call('screen-ready').catch(() => {});
   $app.querySelector('.btn.primary')?.focus();
   blockedTimer = setTimeout(retry, 60_000);
 }
@@ -231,7 +346,7 @@ function showMessage(text, label, action, full = false) {
 /* ======================= Conectar dispositivo (ConnectScreen) ======================= */
 function activate() {
   current?.stop(); back = null; screenName = 'connect';
-  connectScreen?.stop();
+  connectScreen?.stop(); call('screen-ready').catch(() => {});
   connectScreen = new ConnectScreen(false, () => { connectScreen = null; connect(); }, null);
   mount($app, connectScreen.view); connectScreen.start();
 }
@@ -257,12 +372,12 @@ class ConnectScreen {
     const tick = () => { const d = new Date(); this.clock.textContent = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
     tick(); this.clockTimer = setInterval(tick, 10_000);
     this.view = h('div', { class: 'connect' }, h('div', { class: 'cpage' },
-      h('div', { class: 'ctop' }, h('img', { src: 'img/connect_logo.png', alt: '' }), h('span', { class: 'bn' }, 'DELTA', h('b', {}, 'TV')), h('span', { class: 'sp' }), icon('ic_wifi'), this.clock),
+      h('div', { class: 'ctop' }, theme.rebranded ? [theme.hasLogo && theme.logo(), !theme.wide && h('span', { class: 'tn' }, theme.name)] : [h('img', { src: 'img/connect_logo.png', alt: '' }), h('span', { class: 'bn' }, 'DELTA', h('b', {}, 'TV'))], h('span', { class: 'sp' }), icon('ic_wifi'), this.clock),
       h('h1', {}, 'Conectar dispositivo'), h('div', { class: 'sub' }, 'Escaneie o QR ou configure o acesso diretamente neste aparelho.'),
       h('div', { class: 'cbody' },
         h('div', { class: 'ccard' },
           h('div', { class: 'cleft' },
-            h('div', { class: 'qr' }, this.qr, h('div', { class: 'lg' }, h('img', { src: 'img/connect_logo.png', alt: '' }))),
+            h('div', { class: 'qr' }, this.qr, !theme.rebranded && h('div', { class: 'lg' }, h('img', { src: 'img/connect_logo.png', alt: '' }))),
             h('div', { class: 's' }, 'Escaneie para cadastrar'), h('hr'),
             h('div', { class: 'tg' }, 'MAC VIRTUAL DO DISPOSITIVO'), h('div', { class: 'vl mono' }, S.mac),
             h('div', { class: 'tg' }, 'CÓDIGO DO DISPOSITIVO'), h('div', { class: 'vl mono' }, S.code),
@@ -272,13 +387,13 @@ class ConnectScreen {
             h('div', { class: 'row' }, (this.connectBtn = btn('CONECTAR', null, true, () => this.submit())), btn('VOLTAR', null, false, () => { this.stop(); (this.onBack || (() => window.close()))(); })),
             this.status)),
         h('div', { class: 'cside' }, h('b', {}, 'Seu acesso, em um só lugar'),
-          [['ic_clock', 'Conexão rápida'], ['ic_star', 'Acesso personalizado'], ['ic_heart', 'Sua experiência Delta TV']].map(([i, t]) => h('div', { class: 'it' }, icon(i), t)))),
-      h('div', { class: 'cfoot' }, 'Delta TV • Entretenimento do seu jeito')));
+          [['ic_clock', 'Conexão rápida'], ['ic_star', 'Acesso personalizado'], ['ic_heart', `Sua experiência ${theme.name}`]].map(([i, t]) => h('div', { class: 'it' }, icon(i), t)))),
+      h('div', { class: 'cfoot' }, `${theme.name} • Entretenimento do seu jeito`)));
     this.applyMode();
     // o QR só depende do MAC: aparece mesmo que o servidor demore ou recuse o registro
     call('qr', S.uploadUrl).then((src) => { this.qr.src = src; }).catch(() => this.setStatus('Não foi possível gerar o QR Code.', 'err'));
   }
-  setStatus(text, kind = 'dim') { this.status.textContent = text; this.status.style.color = kind === 'err' ? '#FF8A8A' : kind === 'ok' ? '#7CE3A1' : '#C3C7D8'; }
+  setStatus(text, kind = 'dim') { this.status.textContent = text; this.status.style.color = kind === 'err' ? '#FF8A8A' : kind === 'ok' ? '#7CE3A1' : ''; }
   start() {
     this.token++; this.finished = false; this.startedAt = Date.now();
     this.modeRow.focus();
@@ -374,9 +489,9 @@ function ensureShell() {
   const go = (id) => () => { request++; ({ home: showHome, live: () => showCatalog('live'), vod: () => showCatalog('vod'), series: () => showCatalog('series'), search: () => showSearch(), favs: showFavorites, settings: () => settings.open() })[id](); };
   shellEl = h('div', { class: 'shell' },
     h('nav', { class: 'rail', 'aria-label': 'Menu' },
-      h('div', { class: 'brand' }, 'DELTA', h('b', {}, ' TV')),
+      brand('brand'),
       h('div', { class: 'menu' }, NAV.map(([id, label]) => h('button', { class: 'nav', 'data-nav': id, onClick: go(id) }, svg(id, 'ni'), h('span', {}, label)))),
-      h('div', { class: 'rfoot' }, h('div', { class: 't' }, 'MAC VIRTUAL'), h('div', { class: 'm mono' }, S.mac), h('div', { class: 'v' }, h('span', { class: 'dot linkdot' + (online ? ' on' : ''), title: 'Canal com o painel' }), `Delta TV ${S.version}`))),
+      h('div', { class: 'rfoot' }, h('div', { class: 't' }, 'MAC VIRTUAL'), h('div', { class: 'm mono' }, S.mac), h('div', { class: 'v' }, h('span', { class: 'dot linkdot' + (online ? ' on' : ''), title: 'Canal com o painel' }), `${theme.name} ${S.version}`))),
     ($content = h('main', { class: 'content' })));
   mount($app, shellEl);
 }
@@ -406,7 +521,7 @@ const lazyImg = (src, cls, fallback) => { const i = h('img', { class: cls, src, 
 const posterImg = (src) => lazyImg(src, 'pst', () => h('div', { class: 'pst' }));
 /** spec: {style, title, sub, art, logo, icon, accent, chip, chipLive, badge, progress, action, hold, warm} */
 function tile(spec) {
-  const style = spec.style; const box = h('div', { class: 'box', style: { background: spec.accent != null ? hex(spec.accent) : '' } });
+  const style = spec.style; const box = h('div', { class: 'box', style: { background: typeof spec.accent === 'string' ? spec.accent : spec.accent != null ? hex(spec.accent) : '' } });
   if (spec.icon) box.append(h('img', { class: 'art', src: `img/plat_${spec.icon}.jpg`, alt: '' }));
   else {
     if (spec.art) box.append(lazyImg(spec.art, 'art'));
@@ -487,7 +602,7 @@ function homeShelves() {
   const shelves = [...(homePlan?.shelves || [])];
   const cont = userData.continue.slice(0, 20).map((j) => ({ t: 'cont', id: j.key, key: j.key, name: j.title || j.name, art: j.art, ext: j.ext, progress: j.dur > 0 ? j.pos / j.dur : -1, j }));
   if (cont.length) shelves.push({ key: 'continue', ord: 5, style: 'poster', title: 'Continuar assistindo', entries: cont });
-  if (userData.favlive.length) shelves.push({ key: 'favlive', ord: 24, style: 'channels', title: 'Canais favoritos', entries: userData.favlive.map((f) => ({ t: 'live', id: f.id, name: f.name, title: f.title, logo: f.art, accent: 0xFF141830 })) });
+  if (userData.favlive.length) shelves.push({ key: 'favlive', ord: 24, style: 'channels', title: 'Canais favoritos', entries: userData.favlive.map((f) => ({ t: 'live', id: f.id, name: f.name, title: f.title, logo: f.art, accent: null })) });
   if (userData.favmedia.length) shelves.push({ key: 'favmedia', ord: 26, style: 'poster', title: 'Meus favoritos', entries: userData.favmedia.map((f) => ({ t: f.t, id: f.id, name: f.name, title: f.title, art: f.art, ext: f.ext, gid: f.gid })) });
   return shelves.sort((a, b) => a.ord - b.ord);
 }
@@ -495,12 +610,12 @@ function homeSpec(style, e) {
   const toEntry = () => ({ ...e, title: e.title || e.name });
   switch (e.t) {
     case 'cat': return { style: 'wide', title: e.name, art: e.art, logo: e.logo, accent: e.accent, badge: e.badge, icon: PLAT.includes(e.ckey) ? e.ckey : '', action: () => showCatalog(e.kind, e.gid) };
-    case 'more': return { style: 'poster', title: 'Ver tudo', logo: 'chevron', accent: 0xFF3B2F7A, action: () => showCatalog(e.kind, e.gid) };
+    case 'more': return { style: 'poster', title: 'Ver tudo', logo: 'chevron', accent: 'var(--soft)', action: () => showCatalog(e.kind, e.gid) };
     case 'cont': return { style: 'poster', title: e.name, art: e.art, progress: e.progress, action: () => resume(e.j), warm: e.key.startsWith('movie/') ? () => warmUp('movie', e.j.id, e.ext, e.j.pos) : null };
     case 'live': {
       const playIt = () => playLive({ id: e.id, title: e.title || e.name });
       if (style === 'events') return { style: 'event', title: e.title, sub: e.sub, art: e.art, accent: e.accent, chip: e.chip, chipLive: !!e.liveNow, badge: e.badge, action: playIt, warm: () => warmUp('live', e.id) };
-      return { style: 'channel', title: e.title || e.name, logo: e.logo, accent: e.accent || 0xFF141830, action: playIt, hold: () => toggleFavorite('live', { id: e.id, name: e.name, art: e.logo }).then(applyHome), warm: () => warmUp('live', e.id) };
+      return { style: 'channel', title: e.title || e.name, logo: e.logo, accent: e.accent && e.accent !== 0xFF141830 ? e.accent : null, action: playIt, hold: () => toggleFavorite('live', { id: e.id, name: e.name, art: e.logo }).then(applyHome), warm: () => warmUp('live', e.id) };
     }
     case 'vod': case 'series': return { style: 'poster', title: e.title || e.name, art: e.art, action: () => showDetail(e.t, toEntry(), showHome), hold: () => toggleFavorite(e.t, e).then(applyHome) };
     default: return null;
@@ -549,8 +664,8 @@ class Hero {
   constructor() {
     this.items = []; this.index = 0; this.sig = '';
     // fundo como background (nunca aparece o ícone de imagem quebrada); a imagem nova só entra depois de carregar
-    this.art = h('div', { class: 'art', style: { backgroundImage: 'url("img/hero_default.jpg")' } });
-    this.kicker = h('div', { class: 'kicker' }, 'DELTA TV'); this.title = h('h1', {}, 'Bem-vindo ao Delta TV'); this.sub = h('p', {}, 'Seu entretenimento em um só lugar.');
+    this.art = h('div', { class: 'art', style: theme.rebranded ? {} : { backgroundImage: 'url("img/hero_default.jpg")' } });
+    this.kicker = h('div', { class: 'kicker' }, theme.name.toUpperCase()); this.title = h('h1', {}, `Bem-vindo ao ${theme.name}`); this.sub = h('p', {}, 'Seu entretenimento em um só lugar.');
     this.play = btn('Assistir', 'ic_play', true, () => this.items[this.index]?.action());
     this.play.addEventListener('keydown', (e) => {
       if (this.items.length < 2) return;
@@ -747,7 +862,7 @@ function showSearch(previous = '') {
       for (const [t, heading] of [['live', 'Canais'], ['vod', 'Filmes'], ['series', 'Séries']]) {
         const found = r[t] || []; if (!found.length) continue;
         shelves.push(shelf(`${heading} · ${found.length}`, found.map((it, i) => (t === 'live'
-          ? { style: 'channel', title: it.title, logo: it.art, accent: 0xFF141830, action: () => playLive({ id: it.id, title: it.title }, found, i), hold: () => toggleFavorite('live', it), warm: () => warmUp('live', it.id) }
+          ? { style: 'channel', title: it.title, logo: it.art, accent: null, action: () => playLive({ id: it.id, title: it.title }, found, i), hold: () => toggleFavorite('live', it), warm: () => warmUp('live', it.id) }
           : { style: 'poster', title: it.title, art: it.art, action: () => showDetail(t, it, here), hold: () => toggleFavorite(t, it) }))));
       }
       mount(results, shelves);
@@ -774,7 +889,7 @@ async function showFavorites() {
       const mine = all.filter((x) => x.t === t); if (!mine.length) continue;
       const remove = (it) => () => toggleFavorite(t, it).then(showFavorites);
       view.append(shelf(heading, mine.map((it, i) => (t === 'live'
-        ? { style: 'channel', title: it.title, logo: it.art, accent: 0xFF141830, action: () => playLive({ id: it.id, title: it.title }, mine, i), hold: remove(it), warm: () => warmUp('live', it.id) }
+        ? { style: 'channel', title: it.title, logo: it.art, accent: null, action: () => playLive({ id: it.id, title: it.title }, mine, i), hold: remove(it), warm: () => warmUp('live', it.id) }
         : { style: 'poster', title: it.title, art: it.art, action: () => showDetail(t, it, showFavorites), hold: remove(it) }))));
     }
   }
@@ -826,11 +941,11 @@ const settings = {
         const green = '#5CDB95'; const amber = '#FFB84D'; const red = '#FF6B6B';
         const exp = Math.floor(Number(info.exp_date)); const expires = exp > 1e9 && exp < 2147e6 ? exp : null;
         const date = (s) => new Date(s * 1000).toLocaleDateString('pt-BR');
-        const kids = [this.tag('STATUS DA CONTA'), this.line(statusText, 24, statusText === 'Ativa' ? green : statusText === 'Não informado' ? '#fff' : red, true, 0), this.tag('VENCIMENTO', 16)];
-        if (!expires) kids.push(this.line('Sem data de vencimento', 22, '#fff', true, 0), this.line('O provedor não informou uma data de vencimento.'));
+        const kids = [this.tag('STATUS DA CONTA'), this.line(statusText, 24, statusText === 'Ativa' ? green : statusText === 'Não informado' ? 'var(--text)' : red, true, 0), this.tag('VENCIMENTO', 16)];
+        if (!expires) kids.push(this.line('Sem data de vencimento', 22, 'var(--text)', true, 0), this.line('O provedor não informou uma data de vencimento.'));
         else {
           const secs = expires - now; const days = secs >= 0 ? Math.floor(secs / 86400) : -1;
-          const color = days <= 0 ? red : days <= 7 ? amber : '#fff';
+          const color = days <= 0 ? red : days <= 7 ? amber : 'var(--text)';
           kids.push(this.line(date(expires), 28, color, true, 0), this.line(days < 0 ? 'Acesso vencido. Fale com o seu provedor para renovar.' : days === 0 ? 'Vence hoje' : days === 1 ? 'Falta 1 dia' : `Faltam ${days} dias`, 16, days <= 0 ? red : days <= 7 ? amber : green, true));
         }
         if (String(info.is_trial) === '1' || String(info.is_trial).toLowerCase() === 'true') kids.push(this.line('Tipo: período de teste', 14, '', false, 14));
@@ -854,7 +969,7 @@ const settings = {
   content(pane) {
     const stateText = (s) => ({ expired: 'expirada', disabled: 'desativada', deactivated: 'desativada', awaiting_configuration: 'aguardando configuração', session_required: 'sessão necessária', offline: 'sem resposta do servidor', error: 'serviço indisponível' }[s] || '');
     const nameOf = (i) => S.lists[i]?.name || `Lista ${i + 1}`;
-    this.card(pane, this.tag('LISTA EM USO'), this.line(S.lists.length ? nameOf(S.active) : 'Não conectado', 19, '#fff', true, 0));
+    this.card(pane, this.tag('LISTA EM USO'), this.line(S.lists.length ? nameOf(S.active) : 'Não conectado', 19, 'var(--text)', true, 0));
     pane.append(this.tag('MINHAS LISTAS', 16));
     S.lists.forEach((l, i) => {
       const used = i === S.active; const st = stateText(l.state);
@@ -903,7 +1018,7 @@ const settings = {
   },
 
   device(pane) {
-    this.card(pane, this.tag('MAC VIRTUAL DO DELTA TV'), this.line(S.mac, 28, '#fff', true, 0), this.tag('CÓDIGO DO DISPOSITIVO', 14), this.line(S.code, 18, '#fff', true, 0), this.tag('ID DO APARELHO', 14), this.line(S.shortId, 18, 'var(--dim)', true, 0));
+    this.card(pane, this.tag(`MAC VIRTUAL DO ${theme.name.toUpperCase()}`), this.line(S.mac, 28, 'var(--text)', true, 0), this.tag('CÓDIGO DO DISPOSITIVO', 14), this.line(S.code, 18, 'var(--text)', true, 0), this.tag('ID DO APARELHO', 14), this.line(S.shortId, 18, 'var(--dim)', true, 0));
     pane.append(this.line('Informe este MAC virtual ao seu provedor para vincular a sua lista. Ele é gerado a partir do ID deste aparelho.', 14, '', false, 10));
     const info = h('div', { style: { width: '100%' } }, this.line('Consultando informações do aparelho...', 14, '', false, 14)); pane.append(info);
     this.work(() => call('device-info'), (d) => {
@@ -925,7 +1040,7 @@ const settings = {
 
   accessKey(pane) {
     if (!S.hasSession) { this.card(pane, this.line('Disponível depois que este dispositivo estiver conectado.', 14, '', false, 0)); return; }
-    const value = this.line('------', 40, '#fff', true, 0); const status = this.line('', 14, '', false, 10);
+    const value = this.line('------', 40, 'var(--text)', true, 0); const status = this.line('', 14, '', false, 10);
     this.card(pane, this.tag('CHAVE DE ACESSO (6 DÍGITOS)'), value, this.line('Use esta chave, junto com o MAC deste aparelho, na tela Login de dispositivo do painel para trocar ou remover a lista. Vale por 10 minutos e só pode ser usada uma vez.'), status);
     let asking = false;
     this.action(pane, 'Gerar chave', true, () => {
@@ -944,7 +1059,7 @@ const settings = {
   tmdb(pane) {
     this.work(() => call('tmdb-setting'), (onNow) => {
       pane.replaceChildren();
-      this.card(pane, this.tag('THE MOVIE DATABASE (TMDB)'), this.line(`Integração: ${onNow ? 'ATIVADA' : 'DESATIVADA'}`, 20, '#fff', true, 0));
+      this.card(pane, this.tag('THE MOVIE DATABASE (TMDB)'), this.line(`Integração: ${onNow ? 'ATIVADA' : 'DESATIVADA'}`, 20, 'var(--text)', true, 0));
       const b = this.action(pane, onNow ? 'Desativar TMDB' : 'Ativar TMDB', true, async () => {
         await call('tmdb-setting', !onNow); await call('refresh-home'); homePlan = null;
         toast(onNow ? 'TMDB desativado. Informações originais da lista mantidas.' : 'TMDB ativado.');
@@ -957,7 +1072,7 @@ const settings = {
 
   network(pane) {
     const local = this.line('Consultando informações do aparelho...', 14, '', false, 14); const server = this.line('Testando conexão com o servidor...', 14, '', false, 10);
-    this.card(pane, this.line('DIAGNÓSTICO IPv6', 19, '#fff', true, 0), local, server, this.line('Sem endereço IPv6 não significa aparelho incompatível. O teste verifica a conexão do app, não garante reprodução de vídeo por IPv6.', 14, '', false, 14));
+    this.card(pane, this.line('DIAGNÓSTICO IPv6', 19, 'var(--text)', true, 0), local, server, this.line('Sem endereço IPv6 não significa aparelho incompatível. O teste verifica a conexão do app, não garante reprodução de vídeo por IPv6.', 14, '', false, 14));
     let testing = false;
     const test = () => {
       if (testing) return; testing = true; local.textContent = 'Consultando informações do aparelho...'; server.textContent = 'Testando conexão com o servidor...';
@@ -968,8 +1083,9 @@ const settings = {
   },
 
   about(pane) {
-    this.card(pane, this.line('Delta TV', 22, '#fff', true, 0), this.line(`Versão ${S.version} · ${S.os}`, 14, 'var(--light)'),
-      this.line('O Delta TV é apenas um reprodutor. Não fornecemos, não hospedamos e não vendemos conteúdo. Use somente listas que você tem direito de acessar.', 14, '', false, 10));
+    this.card(pane, this.line(theme.name, 22, 'var(--text)', true, 0), this.line(`Versão ${S.version} · ${S.os}`, 14, 'var(--light)'),
+      this.line(`O ${theme.name} é apenas um reprodutor. Não fornecemos, não hospedamos e não vendemos conteúdo. Use somente listas que você tem direito de acessar.`, 14, '', false, 10));
+    this.action(pane, 'Procurar atualização', false, async () => { toast('Procurando versão nova…'); const r = await call('update-check', true).catch(() => null); if (r?.text) toast(r.text, true); });
     pane.append(this.line('Créditos de metadados: TMDB', 16, 'var(--light)', true, 18), this.line('This product uses the TMDB API but is not endorsed or certified by TMDB. https://www.themoviedb.org'));
   },
 };
@@ -1094,6 +1210,8 @@ function playableHere(info) {
   }
 }
 
+const FITS = [['Ajustar', '', 'Ajustar à tela'], ['Preencher', 'fill', 'Preencher a tela (corta as bordas)'], ['Esticar', 'stretch', 'Esticar'], ['16:9', 'forced r169', 'Forçar 16:9'], ['4:3', 'forced r43', 'Forçar 4:3']];
+const LANGS = { por: 'Português', pt: 'Português', pob: 'Português (Brasil)', eng: 'Inglês', en: 'Inglês', spa: 'Espanhol', es: 'Espanhol', jpn: 'Japonês', ja: 'Japonês', kor: 'Coreano', ko: 'Coreano', fre: 'Francês', fra: 'Francês', fr: 'Francês', ita: 'Italiano', it: 'Italiano', ger: 'Alemão', deu: 'Alemão', de: 'Alemão' };
 class Player {
   constructor(o) { this.o = o; this.kind = o.kind; this.queue = o.queue || null; this.index = o.index || 0; this.zapIndex = o.zapIndex || 0; }
   get item() { return this.kind === 'series' ? this.queue[this.index] : this.kind === 'live' ? { id: this.o.id, title: this.o.title } : this.o; }
@@ -1115,13 +1233,17 @@ class Player {
     this.muteBtn = h('button', { class: 'cb', 'aria-label': 'Som', onClick: () => { this.video.muted = !this.video.muted; this.paintVol(); } });
     this.vol = h('input', { class: 'vol', type: 'range', min: 0, max: 1, step: 0.05, value: this.video.volume, 'aria-label': 'Volume' });
     this.vol.addEventListener('input', () => { this.video.volume = Number(this.vol.value); this.video.muted = false; store.set('volume', this.video.volume); this.paintVol(); });
+    this.fit = store.get('fit', 0) % FITS.length; this.audio = 0; this.sub = -1; this.rate = 1;
+    this.fitBtn = h('button', { class: 'pill', title: 'Ajustar a imagem na tela (Z)', onClick: () => this.nextFit() });
+    this.tracksBtn = h('button', { class: 'cb', title: 'Áudio, legendas e velocidade (A)', 'aria-label': 'Áudio, legendas e velocidade', onClick: () => this.menu() }, svg('tracks'));
+    this.posEl = h('span', { class: 'pos' });
     this.fullBtn = h('button', { class: 'cb', 'aria-label': 'Tela cheia', onClick: () => this.fullscreen() }, svg('full'));
     const live = this.kind === 'live'; const many = this.queue?.length > 1 || (live && this.o.zap);
     this.prevBtn = many && h('button', { class: 'cb', 'aria-label': live ? 'Canal anterior' : 'Episódio anterior', onClick: () => this.step(-1) }, svg('prev'));
     this.nextBtn = many && h('button', { class: 'cb', 'aria-label': live ? 'Próximo canal' : 'Próximo episódio', onClick: () => this.step(1) }, svg('next'));
     this.root = h('div', { class: 'player loading' }, this.video, this.loadEl,
-      h('div', { class: 'hud' }, h('button', { class: 'cb', 'aria-label': 'Voltar', onClick: () => this.stop() }, svg('back')), this.title, h('span', { style: { flex: 1 } }), live && h('span', { class: 'livebadge' }, 'AO VIVO')),
-      h('div', { class: 'ctl' }, !live && this.seek, h('div', { class: 'crow' }, this.prevBtn, this.playBtn, this.nextBtn, this.time, h('span', { style: { flex: 1 } }), this.muteBtn, this.vol, this.fullBtn)));
+      h('div', { class: 'hud' }, h('button', { class: 'cb', 'aria-label': 'Voltar', onClick: () => this.stop() }, svg('back')), this.title, this.posEl, h('span', { style: { flex: 1 } }), live && h('span', { class: 'livebadge' }, 'AO VIVO')),
+      h('div', { class: 'ctl' }, !live && this.seek, h('div', { class: 'crow' }, this.prevBtn, this.playBtn, this.nextBtn, this.time, h('span', { style: { flex: 1 } }), this.fitBtn, this.tracksBtn, this.muteBtn, this.vol, this.fullBtn)));
     document.body.append(this.root);
     $app.inert = true; $layer.inert = false;
     call('player-state', true).catch(() => {});
@@ -1131,7 +1253,7 @@ class Player {
     this.root.addEventListener('click', (e) => { if (e.target === this.video) this.toggle(); });
     this.root.addEventListener('wheel', (e) => { if (e.target.closest('.ctl')) return; this.volume(e.deltaY < 0 ? 0.05 : -0.05); }, { passive: true });
     this.root.addEventListener('mouseup', (e) => { if (e.button === 3) this.stop(); });
-    this.paintPlay(); this.paintVol(); this.bind();
+    this.paintPlay(); this.paintVol(); this.paintFit(); this.bind();
     call('is-fullscreen').then((v) => { this.wasFull = v; this.isFull = v; if (v) mount(this.fullBtn, svg('exitfull')); }).catch(() => {});
     this.tick = setInterval(() => this.paint(), 500);
     this.audit('opening');
@@ -1145,7 +1267,8 @@ class Player {
     this.title.textContent = this.kind === 'live' ? it.title : this.kind === 'series' ? it.title : this.o.title;
     this.tries = 0; this.failoverAsked = false; this.remuxed = false; this.base = 0; this.total = 0; this.retries = this.retries || 0; this.maint = false; this.triedRemux = false;
     this.pendingStart = this.kind === 'live' ? 0 : (first && this.o.start) || userData.map[this.progressKey()]?.pos || 0;
-    this.forceTranscode = false; this.knownDur = 0; this.quality = 1080; this.media = null; clearTimeout(this.picTimer);
+    this.forceTranscode = false; this.knownDur = 0; this.quality = 1080; this.audio = 0; this.sub = -1; this.tracksOf = ''; this.clearCues(); this.closeMenu();
+    this.posEl.textContent = this.kind === 'live' && this.o.zap ? `${this.zapIndex + 1} de ${this.o.zap.length}` : ''; this.media = null; clearTimeout(this.picTimer);
     clearTimeout(this.reconnectTimer); clearTimeout(this.maintTimer);
     const w = first ? this.warm : null; this.warm = null;
     this.note(`abrindo ${this.kind} ${it.id}${it.ext || this.o.ext ? ` (.${it.ext || this.o.ext})` : ''}${this.pendingStart > 10 ? ` a partir de ${fmtTime(this.pendingStart)}` : ''}${w?.remux ? ' (conversão já adiantada)' : w?.urls ? ' (pré-carregado)' : ''}`);
@@ -1212,12 +1335,12 @@ class Player {
     const pre = this.preRemux; this.preRemux = null;
     const usePre = pre && (transcode || this.forceTranscode) && (this.quality || 1080) === 1080 && pre.ss === base;
     if (pre && !usePre) call('remux-cancel', pre.url).catch(() => {});
-    const r = usePre ? pre : await call('remux', this.urls.url, { live: false, transcode: transcode || !!this.forceTranscode, height: this.quality || 1080, duration: this.knownDur || 0 }).catch(() => ({ error: 'fail' }));
+    const r = usePre ? pre : await call('remux', this.urls.url, { live: false, transcode: transcode || !!this.forceTranscode, height: this.quality || 1080, duration: this.knownDur || 0, audio: this.audio, sub: this.sub }).catch(() => ({ error: 'fail' }));
     if (this.stopped || r.error) return false;
     this.teardown();
     if (r.transcoded && !usePre && this.kind !== 'live' && !convert.get(this.kind, this.item.id)) convert.set(this.kind, this.item.id, r.duration || 0); // da próxima vez já converte direto (e adiantado)
-    this.remuxed = true; this.mode = 'remux'; this.remuxUrl = r.url; this.total = r.duration || 0; this.base = Math.floor(this.pendingStart > 10 ? this.pendingStart : 0); this.pendingStart = 0;
-    this.video.src = `${r.url}?ss=${this.base}`; this.video.play().catch(() => {});
+    this.remuxed = true; this.mode = 'remux'; this.remuxUrl = r.url; this.total = r.duration || 0; this.seekFrom = null; this.base = Math.floor(this.pendingStart > 10 ? this.pendingStart : 0); this.pendingStart = 0;
+    this.video.src = `${r.url}?ss=${this.base}`; this.video.play().catch(() => {}); this.watchCues();
     return true;
   }
 
@@ -1256,6 +1379,7 @@ class Player {
     if (!this.loaded) this.note(`tocando (${this.mode}) ${this.video.videoWidth}x${this.video.videoHeight}`);
     clearTimeout(this.reconnectTimer); clearTimeout(this.watchdog);
     this.showLoader(false); this.paintPlay(); this.audit(this.state());
+    if (this.rate !== 1 && this.kind !== 'live') this.video.playbackRate = this.rate;
     if (!this.loaded) { this.loaded = true; this.root.classList.remove('loading'); this.wake(); }
     if (this.kind === 'live') { this.tries = 0; if (this.mode === 'hls' || this.mode === 'ts') store.set('livemode', this.mode); }
   }
@@ -1406,13 +1530,83 @@ class Player {
     const now = Date.now(); if (!force && now - (this.savedAt || 0) < 5000) return; this.savedAt = now;
     const dur = this.duration(); const pos = this.position(); if (dur < 60) return;
     const key = this.progressKey(); const it = this.item;
-    if (pos > dur * 0.95) { call('progress-save', key, null).catch(() => {}); delete userData.map[key]; return; }
+    if (pos > dur * 0.95) {
+      call('progress-save', key, null).catch(() => {}); delete userData.map[key];
+      // terminou o episódio: "Continuar assistindo" passa para o próximo (antes a série sumia da lista)
+      const nx = this.kind === 'series' && this.queue[this.index + 1];
+      if (nx && !userData.map[`ep/${nx.id}`]) { const v = { kind: 'ep', id: nx.id, sid: this.o.series.id, sname: this.o.series.name, art: this.o.series.art, ext: nx.ext, season: nx.season, num: nx.num, epName: nx.epName, name: nx.title, pos: 0, dur: 0, at: now }; userData.map[`ep/${nx.id}`] = v; call('progress-save', `ep/${nx.id}`, v).catch(() => {}); }
+      return;
+    }
     if (pos <= 10) return;
     const value = this.kind === 'series'
       ? { kind: 'ep', id: it.id, sid: this.o.series.id, sname: this.o.series.name, art: this.o.series.art, ext: it.ext, season: it.season, num: it.num, epName: it.epName, name: it.title, pos: Math.floor(pos), dur: Math.floor(dur), at: now }
       : { kind: 'movie', id: this.o.id, name: this.o.name, art: this.o.art, ext: this.o.ext, pos: Math.floor(pos), dur: Math.floor(dur), at: now };
     userData.map[key] = value;
     call('progress-save', key, value).catch(() => {});
+  }
+
+  /* ---------- ajuste da imagem (igual ao Android: cada toque muda o modo e o app lembra) ---------- */
+  nextFit() { this.fit = (this.fit + 1) % FITS.length; store.set('fit', this.fit); this.paintFit(); toast(FITS[this.fit][2]); }
+  paintFit() { this.video.className = FITS[this.fit][1]; this.fitBtn.textContent = `Tela: ${FITS[this.fit][0]}`; }
+
+  /* ---------- áudio, legendas e velocidade ---------- */
+  closeMenu() { this.menuEl?.remove(); this.menuEl = null; this.wake(); }
+  async menu() {
+    if (this.menuEl) return this.closeMenu();
+    if (!this.loaded) return;
+    const box = h('div', { class: 'menu2' }); this.menuEl = box; this.root.append(box); clearTimeout(this.idleTimer);
+    const live = this.kind === 'live'; const id = this.item.id;
+    if (!live && S.ffmpeg && this.tracksOf !== id) {
+      mount(box, h('div', { class: 'muted' }, 'Lendo os áudios e as legendas...'));
+      const t = await call('tracks', this.remuxed ? this.remuxUrl : this.urls?.url || '').catch(() => null);
+      if (this.stopped || id !== this.item.id) return;
+      if (t?.audio) { this.tracks = t; if (t.audio.length) this.tracksOf = id; }
+    }
+    if (this.menuEl !== box) return;
+    const group = (name, list) => list.length > 0 && [h('div', { class: 'lbl' }, name), list.map(([label, onNow, run]) => h('button', { class: `opt${onNow ? ' on' : ''}`, onClick: () => { this.closeMenu(); toast(label); run(); } }, label))];
+    const nameOf = (x, kind) => { const l = LANGS[x.lang] || (x.lang && x.lang !== 'und' ? x.lang.toUpperCase() : ''); return [l, x.title && x.title !== l ? x.title : ''].filter(Boolean).join(' · ') + (x.forced ? ' (forçada)' : '') || `${kind} ${x.n + 1}`; };
+    const hls = this.hls; const t = !live && this.tracksOf === id ? this.tracks : { audio: [], subs: [] };
+    const audio = hls ? (hls.audioTracks || []).map((x, i) => [x.name || nameOf({ lang: x.lang, n: i }, 'Áudio'), hls.audioTrack === i, () => { hls.audioTrack = i; }])
+      : t.audio.map((x) => [nameOf(x, 'Áudio'), this.audio === x.n, () => { if (this.audio !== x.n) { this.audio = x.n; this.reopenTracks(); } }]);
+    const subs = hls ? (hls.subtitleTracks || []).map((x, i) => [x.name || nameOf({ lang: x.lang, n: i }, 'Legenda'), hls.subtitleTrack === i, () => { hls.subtitleTrack = i; hls.subtitleDisplay = true; }])
+      : t.subs.map((x) => [nameOf(x, 'Legenda'), this.sub === x.n, () => { if (this.sub !== x.n) { this.sub = x.n; this.reopenTracks(); } }]);
+    if (subs.length) subs.unshift(['Sem legenda', hls ? hls.subtitleTrack < 0 : this.sub < 0, () => { if (hls) hls.subtitleTrack = -1; else { this.sub = -1; this.clearCues(); this.watchCues(); } }]);
+    const speed = live ? [] : [0.75, 1, 1.25, 1.5, 2].map((v) => [v === 1 ? 'Normal' : `${String(v).replace('.', ',')}x`, this.rate === v, () => { this.rate = v; this.video.playbackRate = v; }]);
+    const all = [group('ÁUDIO', audio), group('LEGENDAS', subs), group('VELOCIDADE', speed)];
+    if (!all.some(Boolean)) { this.closeMenu(); toast('Este canal tem só um áudio e nenhuma legenda'); return; }
+    mount(box, all); (box.querySelector('.opt.on') || box.querySelector('.opt'))?.focus();
+  }
+  /** Outro áudio ou uma legenda: reabre do mesmo ponto pelo conversor, que entrega a faixa escolhida. */
+  async reopenTracks() {
+    this.showLoader(true); this.loaded = false; this.pendingStart = this.position(); this.knownDur = this.duration() || this.tracks?.duration || 0;
+    this.note(`áudio ${this.audio + 1}, legenda ${this.sub < 0 ? 'nenhuma' : this.sub + 1}`); this.teardown();
+    if (!(await this.useRemux())) this.fatal('Não foi possível trocar o áudio ou a legenda deste vídeo.');
+  }
+  clearCues() { clearInterval(this.cueTimer); this.cueTimer = null; const t = this.cueTrack; if (t) { t.mode = 'hidden'; for (const c of [...(t.cues || [])]) t.removeCue(c); t.mode = this.sub >= 0 ? 'showing' : 'disabled'; } }
+  /** Acompanha a conversão: acerta o ponto em que ela começou de verdade e recebe a legenda, que chega aos poucos. */
+  watchCues() {
+    this.clearCues(); if (!this.remuxed || this.kind === 'live') return;
+    const sub = this.sub >= 0; const asked = this.base; let start = null; let from = 0; let rest = ''; let busy = false;
+    if (sub) { this.cueTrack ||= this.video.addTextTrack('subtitles', 'Legenda', 'pt'); this.cueTrack.mode = 'showing'; }
+    const url = this.remuxUrl.replace('/s/', '/v/');
+    // o ffmpeg escreve tempos antes do início como "00:-3.-994": cada parte tem o próprio sinal
+    const secs = (x) => { const [rest2, ms] = x.split('.'); return rest2.split(':').reduce((t, n) => t * 60 + Number(n), 0) + Number(ms) / 1000; };
+    const timer = this.cueTimer = setInterval(() => pull(), 500);
+    const pull = async () => {
+      if (busy) return; busy = true;
+      const r = await fetch(`${url}?ss=${asked}&from=${from}`).then((x) => x.json()).catch(() => null); busy = false;
+      if (!r || this.stopped || timer !== this.cueTimer) return;
+      if (start === null) { if (r.start === null) return; start = r.start; if (start) this.base = Math.max(0, asked + start);
+        // avançou, mas o quadro-chave anterior ao ponto pedido fica antes de onde a pessoa já estava: pula para o próximo
+        if (this.seekFrom != null && this.base <= this.seekFrom + 1 && asked + 5 < this.duration() - 10) { this.jump(asked + 5); return; } if (!sub) { clearInterval(timer); return; } }
+      from += r.vtt.length; rest += r.vtt; const blocks = rest.split('\n\n'); rest = blocks.pop();
+      for (const b of blocks) {
+        const m = /^(\S+\.\S+) --> (\S+\.\S+)[^\n]*\n([\s\S]+)/m.exec(b); if (!m) continue;
+        const end = secs(m[2]) - start; if (!(end > 0)) continue;
+        this.cueTrack.addCue(new VTTCue(Math.max(0, secs(m[1]) - start), end, m[3].replace(/<\/?(?:font|c|v)[^>]*>/gi, '').trim()));
+      }
+    };
+    pull();
   }
 
   /* ---------- controles ---------- */
@@ -1424,7 +1618,7 @@ class Player {
   paintLoader() { const controls = this.loaded && !this.root.classList.contains('idle'); this.loadEl.style.display = this.buffering && !controls ? '' : 'none'; }
   wake() {
     this.root.classList.remove('idle'); this.paintLoader();
-    clearTimeout(this.idleTimer); this.idleTimer = setTimeout(() => { if (!this.video.paused && this.loaded) { this.root.classList.add('idle'); this.paintLoader(); } }, 3500);
+    clearTimeout(this.idleTimer); this.idleTimer = setTimeout(() => { if (!this.video.paused && this.loaded && !this.menuEl) { this.root.classList.add('idle'); this.paintLoader(); } }, 3500);
   }
   toggle() { if (!this.loaded) return; const v = this.video; if (v.paused) v.play().catch(() => {}); else v.pause(); }
   volume(d) { const v = this.video; v.muted = false; v.volume = Math.min(1, Math.max(0, v.volume + d)); this.vol.value = v.volume; store.set('volume', v.volume); this.wake(); }
@@ -1435,8 +1629,12 @@ class Player {
   seekTo(e) { const r = this.seek.getBoundingClientRect(); const dur = this.duration(); if (dur) this.setPosition(dur * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width))); }
   setPosition(t) {
     if (!this.loaded) return;
+    const from = this.position(); this.seekFrom = t > from ? from : null;
+    this.jump(t);
+  }
+  jump(t) {
     t = Math.max(0, Math.min(t, this.duration() - 1));
-    if (this.remuxed && this.kind !== 'live') { this.base = Math.floor(t); this.video.src = `${this.remuxUrl}?ss=${this.base}`; this.video.play().catch(() => {}); }
+    if (this.remuxed && this.kind !== 'live') { this.base = Math.floor(t); this.video.src = `${this.remuxUrl}?ss=${this.base}`; this.video.play().catch(() => {}); this.watchCues(); }
     else this.video.currentTime = t;
     this.paint();
   }
@@ -1444,7 +1642,7 @@ class Player {
     if (this.kind === 'live') {
       const list = this.o.zap; if (!list) return;
       this.zapIndex = (this.zapIndex + d + list.length) % list.length; const ch = list[this.zapIndex];
-      this.o.id = ch.id; this.o.title = ch.title; this.newPlayback(); this.load(); toast(ch.title); return;
+      this.o.id = ch.id; this.o.title = ch.title; this.newPlayback(); this.load(); toast(`${this.zapIndex + 1}/${list.length}  ${ch.title}`); return;
     }
     if (!this.queue) return;
     const n = this.index + d; if (n < 0 || n >= this.queue.length) return;
@@ -1454,6 +1652,12 @@ class Player {
   newPlayback() { this.audit('stopped', '', true); this.playbackId = null; this.started = performance.now(); this.startupSent = false; this.lastState = ''; this.audit('opening'); }
   key(e) {
     if (document.querySelector('.modal')) return;
+    if (this.menuEl) { // menu de áudio/legendas aberto: setas e Enter andam nele
+      const list = [...this.menuEl.querySelectorAll('.opt')]; const i = list.indexOf(document.activeElement);
+      if (['Escape', 'Backspace', 'a', 'A'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); this.closeMenu(); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); list[Math.max(0, Math.min(list.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus(); }
+      return;
+    }
     if (e.target === this.vol && /Arrow/.test(e.key)) return;
     const k = e.key; const live = this.kind === 'live';
     const map = {
@@ -1464,6 +1668,7 @@ class Player {
       ArrowRight: () => !live && this.setPosition(this.position() + 10), ArrowLeft: () => !live && this.setPosition(this.position() - 10),
       ArrowUp: () => (live && this.o.zap ? this.step(-1) : this.volume(0.1)), ArrowDown: () => (live && this.o.zap ? this.step(1) : this.volume(-0.1)),
       PageUp: () => this.step(-1), PageDown: () => this.step(1), ChannelUp: () => this.step(-1), ChannelDown: () => this.step(1),
+      z: () => this.nextFit(), Z: () => this.nextFit(), a: () => this.menu(), A: () => this.menu(), ContextMenu: () => this.menu(),
       n: () => this.step(1), N: () => this.step(1), p: () => this.step(-1), P: () => this.step(-1), MediaTrackNext: () => this.step(1), MediaTrackPrevious: () => this.step(-1),
     };
     const fn = map[k]; if (!fn) return;
@@ -1497,7 +1702,7 @@ class Player {
   stop() {
     if (this.stopped) return; this.stopped = true;
     if (this.preRemux) { call('remux-cancel', this.preRemux.url).catch(() => {}); this.preRemux = null; }
-    this.save(true);
+    this.save(true); clearInterval(this.cueTimer);
     for (const t of [this.beat, this.tick]) clearInterval(t);
     for (const t of [this.idleTimer, this.reconnectTimer, this.maintTimer, this.closeTimer, this.watchdog, this.picTimer]) clearTimeout(t);
     this.audit('stopped', '', true);
@@ -1507,7 +1712,7 @@ class Player {
     if (this.isFull && !this.wasFull) call('fullscreen', false).catch(() => {});
     call('player-state', false).catch(() => {});
     if (current === this) current = null;
-    onReturn?.();
+    onReturn?.(); setTimeout(applyTheme, 0);
   }
 }
 

@@ -47,7 +47,7 @@ const probes = new Map();
 export function probe(url, ua) {
   const hit = probes.get(url); if (hit && Date.now() - hit.at < 600_000) return hit.p;
   const once = () => new Promise((resolve) => {
-    const empty = { duration: 0, vcodec: '', pix420: false, tenBit: false, width: 0, height: 0, error: '' };
+    const empty = { duration: 0, vcodec: '', pix420: false, tenBit: false, width: 0, height: 0, audio: [], subs: [], error: '' };
     if (!findFfmpeg()) return resolve({ ...empty, error: 'ffmpeg não encontrado' });
     const ff = spawn(findFfmpeg(), ['-hide_banner', '-probesize', '5000000', '-analyzeduration', '5000000', ...(ua ? ['-user_agent', ua] : []), '-i', url], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
     let err = ''; const t = setTimeout(() => { err += '\n[sem resposta em 20 s]'; ff.kill('SIGKILL'); }, 20000);
@@ -59,7 +59,11 @@ export function probe(url, ua) {
       const line = /Stream #[^\n]*Video:([^\n]*)/.exec(err)?.[1] || '';
       const size = /\b(\d{3,5})x(\d{3,5})\b/.exec(line);
       const problems = err.split('\n').filter((l) => /error|failed|refused|returned|invalid|timed out|sem resposta|not found|denied|encerrado/i.test(l)).slice(-3).join(' | ');
+      // faixas de áudio e legendas de texto (as de imagem, tipo PGS/DVD, não dá para mostrar)
+      const list = (kind) => [...err.matchAll(new RegExp(`Stream #0:\\d+(?:\\[[^\\]]*\\])?(?:\\((\\w+)\\))?: ${kind}: ([^\\n]*)((?:\\n(?!\\s*Stream #)[^\\n]*)*)`, 'g'))]
+        .map((m, n) => ({ n, lang: m[1] || '', codec: (/^\w+/.exec(m[2])?.[0] || '').toLowerCase(), title: /\n\s+title\s*: ([^\n]*)/.exec(m[3] || '')?.[1]?.trim() || '', forced: /\(forced\)/.test(m[2]) }));
       resolve({
+        audio: list('Audio'), subs: list('Subtitle').filter((s) => /^(subrip|ass|ssa|mov_text|webvtt|text)$/.test(s.codec)),
         duration: d ? (+d[1]) * 3600 + (+d[2]) * 60 + parseFloat(d[3]) : 0,
         vcodec: (/^\s*([a-z0-9_]+)/i.exec(line)?.[1] || '').toLowerCase(),
         pix420: /\b(yuv420p|yuvj420p)\b/.test(line), tenBit: /p1[0-2](le|be)?\b/.test(line),
@@ -226,10 +230,16 @@ async function serveProxy(req, res, key) {
 function ffArgs(job, ss) {
   // vídeo que o navegador não toca (HEVC/H.265, 10 bits, 4K...): converte para H.264, o mais leve que ainda fica nítido
   const v = job.copyVideo ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-crf', '21', '-g', '48', '-keyint_min', '24', '-sc_threshold', '0', '-pix_fmt', 'yuv420p', '-vf', `scale=-2:min(${job.height}\\,ih):flags=fast_bilinear`, '-threads', '0'];
-  return ['-hide_banner', '-loglevel', 'error', ...(job.ua ? ['-user_agent', job.ua] : []),
+  const map = ['-map', '0:v:0?', '-map', `0:a:${job.audio || 0}?`];
+  const out = ['-hide_banner', '-loglevel', 'error', ...(job.ua ? ['-user_agent', job.ua] : []),
     '-probesize', '2000000', '-analyzeduration', '3000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1', '-reconnect_delay_max', '6',
-    '-fflags', '+genpts+discardcorrupt', '-threads', '0', ...(job.copyVideo ? [] : ['-hwaccel', 'auto']), ...(ss > 0 ? ['-ss', String(ss)] : []), '-i', job.url, '-map', '0:v:0?', '-map', '0:a:0?', '-sn', ...v,
+    '-fflags', '+genpts+discardcorrupt', '-threads', '0', ...(job.copyVideo ? [] : ['-hwaccel', 'auto']), ...(ss > 0 ? [...(job.copyVideo ? ['-noaccurate_seek'] : []), '-ss', String(ss)] : []), '-i', job.url, ...map, '-sn', ...v,
     '-c:a', 'aac', '-ac', '2', '-b:a', '160k', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', '-frag_duration', '1000000', '-f', 'mp4', 'pipe:1'];
+  // legenda escolhida: sai pela mesma leitura do arquivo (uma conexão só com o provedor), em WebVTT
+  if (job.sub >= 0) out.push('-map', `0:s:${job.sub}`, '-c:s', 'webvtt', '-avoid_negative_ts', 'disabled', '-flush_packets', '1', '-f', 'webvtt', 'pipe:3');
+  // sem converter a imagem só dá para começar num quadro-chave, até uns 10 s antes do ponto pedido: esta saída conta quanto foi
+  if (job.copyVideo && ss > 0) out.push('-map', '0:v:0', '-c:v', 'copy', '-frames:v', '1', '-avoid_negative_ts', 'disabled', '-flush_packets', '1', '-f', 'framecrc', 'pipe:4');
+  return out;
 }
 const PRE_MAX = 24 * 1024 * 1024; // pré-conversão: guarda até ~24 MB (uns 20-40 s de filme) e espera o play
 /**
@@ -239,11 +249,14 @@ const PRE_MAX = 24 * 1024 * 1024; // pré-conversão: guarda até ~24 MB (uns 20
 function runFeed(job, ss) {
   const feed = { ss, chunks: [], bytes: 0, started: false, ended: false, closed: false, res: null, headSent: false, ff: null };
   feed.log = (t) => { job.log = `${job.log || ''}${t}`.slice(-3000); lastLog = job.log; };
+  job.vtt = ''; job.at = ss; job.start = job.copyVideo && ss > 0 ? null : 0;
   const args = ffArgs(job, ss); let attempt = 0;
   const run = () => {
     if (feed.closed) return;
     attempt++;
-    const ff = spawn(findFfmpeg(), args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); feed.ff = ff;
+    const ff = spawn(findFfmpeg(), args, { stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'], windowsHide: true }); feed.ff = ff;
+    ff.stdio[3].on('data', (d) => { job.vtt = (job.vtt || '') + d; }); ff.stdio[3].on('error', () => {});
+    let crc = ''; ff.stdio[4].on('error', () => {}); ff.stdio[4].on('data', (d) => { crc += d; const tb = /#tb 0: (\d+)\/(\d+)/.exec(crc); const l = /^0,\s*(-?\d+),/m.exec(crc); if (tb && l && job.at === ss) job.start = Math.min(0, (Number(l[1]) * tb[1]) / tb[2]); });
     let errNow = '';
     ff.stderr.on('data', (d) => { errNow += d; feed.log(String(d)); });
     ff.stdout.on('data', (chunk) => {
@@ -281,6 +294,10 @@ function ensureServer() {
       if (u.pathname.startsWith('/p/')) { serveProxy(req, res, u.pathname.slice(3)).catch(() => { try { res.end(); } catch { /* ok */ } }); return; }
       const id = u.pathname.split('/').pop(); const job = jobs.get(id);
       if (!job) { res.writeHead(404).end(); return; }
+      if (u.pathname.startsWith('/v/')) { // andamento da conversão a partir de "ss": onde ela começou de verdade e o que já chegou da legenda
+        const mine = job.at === Number(u.searchParams.get('ss') || 0); const from = Number(u.searchParams.get('from') || 0);
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }).end(JSON.stringify(mine ? { start: job.start, vtt: (job.vtt || '').slice(from) } : { start: null, vtt: '' })); return;
+      }
       const ss = Number(u.searchParams.get('ss') || 0);
       // conversão que já começou enquanto a pessoa via a tela do filme: entrega o que já está pronto e segue dali
       let feed = job.pre && job.pre.ss === ss && !job.pre.res && !job.pre.closed && !(job.pre.ended && !job.pre.started) ? job.pre : null;
@@ -295,7 +312,7 @@ function ensureServer() {
 }
 
 /** Prepara a conversão. Devolve { url, duration } ou { error }. */
-export async function startRemux(url, { live = false, transcode = false, height = 1080, duration = 0 } = {}, ua = '') {
+export async function startRemux(url, { live = false, transcode = false, height = 1080, duration = 0, audio = 0, sub = -1 } = {}, ua = '') {
   if (!hasFfmpeg()) return { error: 'no-ffmpeg' };
   await ensureServer();
   const input = live ? url : proxied(url, ua);
@@ -303,9 +320,17 @@ export async function startRemux(url, { live = false, transcode = false, height 
   const info = live || (transcode && duration > 0) ? { duration, vcodec: '', pix420: false } : await probe(input, '');
   const copyVideo = !transcode && info.vcodec === 'h264' && info.pix420;
   const id = crypto.randomBytes(8).toString('hex');
-  jobs.set(id, { url: input, ua: live ? ua : '', copyVideo, height: height === 720 ? 720 : 1080 });
+  jobs.set(id, { url: input, ua: live ? ua : '', copyVideo, height: height === 720 ? 720 : 1080, audio: Math.max(0, Number(audio) || 0), sub: Number.isInteger(sub) ? sub : -1 });
   if (jobs.size > 20) { const old = jobs.keys().next().value; const j = jobs.get(old); if (j?.pre) killFeed(j.pre); jobs.delete(old); }
   return { url: `http://127.0.0.1:${port}/s/${id}`, duration: info.duration, seekable: !live, transcoded: !copyVideo };
+}
+
+/** Áudios e legendas do vídeo aberto (o endereço pode ser o do provedor ou o da conversão em andamento). */
+export async function tracks(url, ua = '') {
+  if (!hasFfmpeg()) return { audio: [], subs: [] };
+  await ensureServer();
+  const job = url.startsWith(`http://127.0.0.1:${port}/s/`) ? jobs.get(url.split('/').pop().split('?')[0]) : null;
+  const i = await probe(job ? job.url : proxied(url, ua), ''); return { audio: i.audio || [], subs: i.subs || [], duration: i.duration };
 }
 
 /** Começa a converter antes do play (tela do filme aberta): o play pega o que já está pronto. Some sozinho em 60 s. */

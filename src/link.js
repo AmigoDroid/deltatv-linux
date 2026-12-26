@@ -19,6 +19,7 @@ export class Link {
     this.expiryPending = null; this.expiryFetchAt = 0; this.expiryRetry = false; this.expiryTimer = null;
     this.queue = []; this.seen = new Set(); this.busy = false; this.current = null; this.message = null; this.lastFailoverAt = 0;
     this.routeListeners = [];
+    this.renewPending = null; this.renewOpen = false; this.wasOnline = false;
   }
 
   telemetryToken() { return this.config?.telemetryToken || ''; }
@@ -28,8 +29,11 @@ export class Link {
   // ---------- canal ----------
   onLink(online) {
     this.ui.send('link', { online });
-    if (online) { this.expiryCheckSoon(1500); if (!this.busy) this.next(); }
+    if (online) { this.expiryCheckSoon(1500); if (!this.busy) this.next(); if (this.wasOnline) this.themeSoon(2000 + rand(10000)); this.wasOnline = true; }
   }
+
+  /** Confere o tema. Também ao reconectar: um aviso mandado com o canal caído se perdia. */
+  themeSoon(ms) { clearTimeout(this.themeTimer); this.themeTimer = setTimeout(() => { if (this.license.hasSession()) this.ui.send('theme-check'); }, ms); }
 
   onCommands(commands) {
     for (const cmd of commands) {
@@ -48,6 +52,8 @@ export class Link {
     }
     switch (topic) {
       case 'expiry-notice': this.expiryCheckSoon(targeted ? 500 + rand(1100) : 3000 + rand(24000)); return;
+      case 'renew-charge': this.renewCharge(); return; // "Cobrar na TV": a revenda mandou a cobrança agora
+      case 'theme': this.themeSoon(targeted ? 300 + rand(700) : 2000 + rand(10000)); return; // outro tema salvo: sem irem todos ao mesmo tempo
       case 'dns-emergency': case 'dns-device':
         if (message) this.notice('Atualização de servidor', message.slice(0, 300));
         this.refreshRoute(); return;
@@ -123,8 +129,12 @@ export class Link {
     const token = this.telemetryToken();
     if (!token || !this.license.hasSession()) return;
     const now = Date.now();
-    if (this.expiryFetchAt && now - this.expiryFetchAt < 20_000) return;
+    if (this.expiryFetchAt && now - this.expiryFetchAt < 20_000) { this.expiryCheckSoon(20_500 - (now - this.expiryFetchAt)); return; } // pedido logo depois de outro: espera, não se perde
     this.expiryFetchAt = now;
+    // Renovação pelo app: só vem "visible" se a rede ligou a função e a revenda recebe por Pix/InfinitePay.
+    const offer = await this.license.client(`/renew/offer?launchId=${this.realtime.launchId}`).catch(() => null);
+    this.renewPending = this.renewUsable(offer) ? offer : null;
+    if (this.renewPending) this.pump();
     const data = await this.license.raw(`/heartbeat/realtime/expiry-notice?launchId=${this.realtime.launchId}`, null, token, 10_000).catch(() => null);
     if (!data) { if (!this.expiryRetry) { this.expiryRetry = true; this.expiryCheckSoon(60_000 + rand(30_000)); } return; }
     this.expiryRetry = false;
@@ -133,15 +143,37 @@ export class Link {
     clearTimeout(this.expiryTimer); this.expiryTimer = setTimeout(() => this.expiryRun(), 6 * 3600_000);
   }
 
+  // ---------- renovação do pacote e "Cobrar na TV" ----------
+  renewUsable(o) { return !!(o?.visible && o.key && (o.charge || o.options?.length)); }
+  async renewCharge() {
+    if (this.renewOpen || !this.license.hasSession()) return;
+    const offer = await this.license.client(`/renew/offer?launchId=${this.realtime.launchId}`).catch(() => null);
+    if (this.renewUsable(offer) && offer.charge) { this.renewPending = offer; this.pump(); }
+  }
+  /** "Deseja renovar seu pacote hoje?" toma o lugar do aviso simples de vencimento (mesma chave: um dos dois por vez). */
+  showRenew() {
+    const o = this.renewPending; if (!o) return false; const key = String(o.key);
+    if (this.seenKeys().includes(key)) { this.renewPending = null; return false; }
+    if (this.renewOpen) return true;
+    if (!this.ui.renew(o)) return false;
+    this.renewOpen = true; this.markSeen(key); this.renewPending = null;
+    if (String(this.expiryPending?.noticeKey || '') === key) this.expiryPending = null;
+    return true;
+  }
+  renewClosed(renewed) { this.renewOpen = false; if (renewed) { this.expiryPending = null; this.refreshRoute(); } this.noticeClosed(); }
+  markSeen(key) { this.app.store.set('expiry_seen', [...this.seenKeys().filter((k) => k !== key), key].slice(-20)); }
+
   seenKeys() { return this.app.store.get('expiry_seen', []); }
   pump() {
+    if (this.ui.playing()) return; // nenhum aviso aparece por cima de um vídeo: espera ele acabar
+    if (this.showRenew()) return;
+    if (this.ui.update()) return;
     this.pumpMessage();
     const p = this.expiryPending; if (!p) return;
     const key = String(p.noticeKey);
     if (this.seenKeys().includes(key)) { this.expiryPending = null; return; }
-    if (this.ui.playing()) return; // o aviso nunca interrompe um vídeo
     if (this.notice('Aviso de vencimento', String(p.message))) {
-      this.app.store.set('expiry_seen', [...this.seenKeys().filter((k) => k !== key), key].slice(-20));
+      this.markSeen(key);
       this.expiryPending = null;
     }
   }
@@ -213,9 +245,9 @@ export class Link {
   }
 
   pumpMessage() {
-    const cmd = this.message; if (!cmd) return;
+    const cmd = this.message; if (!cmd || this.ui.playing()) return;
     const test = cmd.type === 'test-expiry-notice';
-    if (!this.notice(test ? 'TESTE - Aviso de vencimento' : 'Mensagem DeltaTV', String(cmd.payload?.text ?? ''))) return;
+    if (!this.notice(test ? 'TESTE - Aviso de vencimento' : `Mensagem ${this.ui.appName()}`, String(cmd.payload?.text ?? ''))) return;
     this.message = null;
     if (this.current === cmd) this.done('executed'); // confirmação = exibido na tela
   }

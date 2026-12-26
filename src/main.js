@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, session, shell, powerMonitor, clipboard } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, session, shell, powerMonitor, clipboard, nativeImage } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,7 +15,10 @@ import { SearchIndex } from './searchindex.js';
 import { Suggester } from './suggest.js';
 import { HomeBuilder } from './homebuilder.js';
 import { UserData } from './data.js';
-import { startRemux, prewarmRemux, cancelPrewarm, hasFfmpeg, probe, ffmpegLog, ffmpegStatus } from './remux.js';
+import { ThemeStore } from './theme.js';
+import { Updater } from './updater.js';
+import { setAppVersion } from './realtime.js';
+import { startRemux, tracks, prewarmRemux, cancelPrewarm, hasFfmpeg, probe, ffmpegLog, ffmpegStatus } from './remux.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 app.setName('DeltaTV');
@@ -31,8 +34,8 @@ app.commandLine.appendSwitch('enable-features', process.platform === 'linux'
 if (!app.requestSingleInstanceLock()) app.quit();
 
 let win = null;
-let store; let license; let link; let provider = null; let tmdb = null; let data = null;
-let playing = false; let noticeOpen = false; let homeRun = 0; let homeBusy = null; let lastListSync = 0;
+let store; let license; let link; let provider = null; let tmdb = null; let data = null; let theme; let updater; let appName = 'Delta TV';
+let ready = false; let playing = false; let noticeOpen = false; let homeRun = 0; let homeBusy = null; let lastListSync = 0;
 const crashFile = () => path.join(app.getPath('userData'), 'crash.txt');
 
 /* ---------- registro de falhas (como o CrashLog do Android) ---------- */
@@ -59,7 +62,7 @@ const facade = {
   clearCaches() { clearCaches(false); send('clear-cache'); },
   async wipe() {
     dropRef(); link.config = null;
-    await license.wipe();
+    await license.wipe(); theme.reset();
     await session.defaultSession.clearStorageData().catch(() => {});
     await session.defaultSession.clearCache().catch(() => {});
     send('reset');
@@ -67,13 +70,17 @@ const facade = {
   listsChanged() { dropRef(); link.config = null; send('lists-changed'); },
   setConfig(cfg, changed) {
     if (changed) { provider = new Provider(cfg, stableId()); data = new UserData(store, provider.id); send('route-changed'); }
-    send('config-changed', { changed });
+    send('config-changed', { changed, themeVersion: cfg.themeVersion });
   },
 };
 const ui = {
   // acesso negado/bloqueado pelo painel: esquece a conexão guardada para a tela mostrar o motivo (como no Android)
   send(channel, payload) { if (channel === 'access-lost') { dropRef(); if (link) link.config = null; } send(channel, payload); },
   playing: () => playing,
+  appName: () => appName,
+  update: () => updater.pump(),
+  /** Tela de renovação / cobrança. Um aviso por vez (mesma trava dos outros). */
+  renew(offer) { if (!win || win.isDestroyed() || noticeOpen || playing) return false; noticeOpen = true; send('renew', offer); return true; },
   notice(title, text) {
     if (!win || win.isDestroyed() || noticeOpen || !String(text).trim()) return false;
     noticeOpen = true; send('notice', { title, message: text }); return true;
@@ -214,6 +221,10 @@ app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
   license = new License(store);
   tmdb = new Tmdb(store, license);
+  setAppVersion(app.getVersion());
+  theme = new ThemeStore(app.getPath('userData'), license);
+  updater = new Updater({ store, license, version: app.getVersion(), dir: app.getPath('userData'),
+    ask: (latest) => { if (!win || win.isDestroyed() || noticeOpen || playing || !ready) return false; noticeOpen = true; send('update', { latest, current: app.getVersion() }); return true; } });
   link = new Link(facade, ui);
   setupNetwork();
 
@@ -248,7 +259,28 @@ app.whenReady().then(() => {
   handle('device-key', () => license.deviceKey());
   handle('refresh-route', () => new Promise((resolve) => link.refreshRoute((ok, code) => resolve({ ok, code }))));
   // como o connect() do Android: sempre busca a configuração de novo (acesso bloqueado/vencido aparece aqui)
-  handle('connect', async () => { dropRef(); link.config = null; await ensureProvider(); syncListsInBackground().catch(() => {}); link.expiryCheckSoon?.(1500); return true; });
+  handle('connect', async () => { dropRef(); link.config = null; await ensureProvider(); syncListsInBackground().catch(() => {}); link.expiryCheckSoon?.(1500); return { themeVersion: link.config?.themeVersion ?? '' }; });
+
+  /* tema da revenda */
+  handle('theme-load', () => theme.load());
+  handle('theme-fetch', (have) => (license.hasSession() ? theme.fetch(have) : null));
+  handle('theme-save', (t) => theme.save(t));
+  handle('theme-reset', () => theme.reset());
+  handle('theme-window', ({ name, icon, bg }) => {
+    appName = name || 'Delta TV'; if (!win) return;
+    win.setBackgroundColor(bg || '#090B14');
+    try { win.setIcon(icon ? nativeImage.createFromDataURL(icon) : path.join(here, 'renderer', 'icon.png')); } catch { /* ambiente sem ícone de janela */ }
+  });
+
+  /* renovação do pacote (Pix / InfinitePay) e atualização do app */
+  handle('renew-create', (option) => license.clientPost('/renew', { option: Number(option) }));
+  handle('renew-check', (id) => license.client(`/renew/${encodeURIComponent(String(id))}`));
+  handle('renew-closed', (renewed) => { noticeOpen = false; link.renewClosed(!!renewed); });
+  handle('update-check', (force) => updater.check(!!force));
+  handle('update-download', () => updater.download((done, total) => send('update-progress', { done, total })));
+  handle('update-cancel', () => updater.cancel());
+  handle('update-install', async () => { await updater.install(); setTimeout(() => { app.relaunch({ execPath: fs.existsSync('/opt/DeltaTV/deltatv') ? '/opt/DeltaTV/deltatv' : process.execPath }); app.exit(0); }, 1500); return true; });
+  handle('screen-ready', () => { if (ready) return; ready = true; updater.check(); setInterval(() => updater.check(), 30 * 60_000); });
   handle('sync-background', () => syncListsInBackground());
 
   /* catálogo */
@@ -268,6 +300,7 @@ app.whenReady().then(() => {
     const out = { continue: [], favlive: [], favmedia: [] };
     for (const [k, j] of Object.entries(data.progress())) out.continue.push({ ...j, key: k, title: display(j.kind === 'ep' ? 'series' : 'vod', j.name) });
     out.continue.sort((a, b) => (b.at || 0) - (a.at || 0));
+    const once = new Set(); out.continue = out.continue.filter((j) => j.kind !== 'ep' || !j.sid || (!once.has(j.sid) && once.add(j.sid))); // cada série aparece uma vez só
     const favs = Object.entries(data.favorites()).map(([k, j]) => ({ ...j, t: k.slice(0, k.indexOf('/')), title: display(k.slice(0, k.indexOf('/')), j.name) }))
       .sort((a, b) => String(a.name).toLowerCase().localeCompare(String(b.name).toLowerCase()));
     for (const f of favs) (f.t === 'live' ? out.favlive : out.favmedia).push(f);
@@ -401,6 +434,7 @@ app.whenReady().then(() => {
   });
   handle('probe', (url) => probe(String(url), link.config?.userAgent || ''));
   handle('remux', (url, opts) => startRemux(url, opts || {}, link.config?.userAgent || ''));
+  handle('tracks', (url) => tracks(String(url), link.config?.userAgent || ''));
   handle('remux-prewarm', (url, opts) => prewarmRemux(url, opts || {}, link.config?.userAgent || ''));
   handle('remux-cancel', (local) => { cancelPrewarm(local); return true; });
   handle('report', (payload) => link.report(payload));

@@ -18,7 +18,7 @@ export class Tmdb {
   async get(path, query) {
     if (!this.available) return null;
     try { return await this.license.client(`/tmdb?path=${encodeURIComponent(path)}&query=${encodeURIComponent(query)}`); }
-    catch (e) { if (e instanceof ApiError && [400, 401, 403].includes(e.status) || (e.status >= 500 && e.status <= 599)) this.kill(); return null; }
+    catch (e) { if (e instanceof ApiError && [401, 403].includes(e.status) || (e.status >= 500 && e.status <= 599)) this.kill(); return null; }
   }
 
   key(kind, title) { return `${kind}|${Intel.canon(title)}|${Intel.yearOf(title)}`; }

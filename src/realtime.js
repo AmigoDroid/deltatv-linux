@@ -4,6 +4,10 @@ import crypto from 'node:crypto';
 import WebSocket from 'ws';
 import { UA, OS_NAME } from './license.js';
 
+let appVersion = '';
+/** Versão do app: vai na conexão para os painéis mostrarem. */
+export const setAppVersion = (v) => { appVersion = v; };
+
 export const BUILD = '70';
 const URL_WS = (process.env.DELTATV_API || 'https://api.deltatv.com.br').replace(/^http/, 'ws') + '/ws/device';
 const BEAT_MS = 45_000; const DEAD_MS = 95_000; const AUTH_MS = 15_000;
@@ -55,7 +59,7 @@ export class Realtime {
       if (gen !== this.gen) return;
       // O token nunca vai na URL: a autenticação é o primeiro quadro (aqui, o MAC).
       this.send({ type: 'auth', mode: 'device', token: 'device', mac: this.license.mac, installationId: this.license.installationId,
-        build: BUILD, launchId: this.launchId, model: `${OS_NAME} Desktop`, osMajor: Math.min(100, parseInt(os.release(), 10) || 0) });
+        build: BUILD, appVersion, launchId: this.launchId, model: `${OS_NAME} Desktop`, osMajor: Math.min(100, parseInt(os.release(), 10) || 0) });
     });
     ws.on('message', (data) => { if (gen === this.gen) this.handle(gen, String(data)); });
     ws.on('ping', () => { this.lastFrame = Date.now(); });

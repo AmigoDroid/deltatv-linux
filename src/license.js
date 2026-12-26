@@ -230,8 +230,10 @@ export class License {
   /** Conexão com o provedor: baseUrl, username, password, userAgent, telemetryToken... */
   xtream() { return this.serial(() => this.withSession('/xtream')); }
   client(path) { return this.serial(() => this.withSession(path)); }
-  async withSession(path) {
-    const req = () => this.call(path, null, this.lists[this.active].access);
+  /** POST com a sessão da lista ativa (renovação do pacote pelo app). */
+  clientPost(path, body) { return this.serial(() => this.withSession(path, body || {})); }
+  async withSession(path, body = null) {
+    const req = () => this.call(path, body, this.lists[this.active].access, body ? 30000 : 15000);
     try { return await req(); } catch (e) { if (e.status !== 401) throw e; await this.refresh(); return req(); }
   }
 
